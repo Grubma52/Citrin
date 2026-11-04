@@ -1,0 +1,9 @@
+*
+
+!*/
+
+!*.gitignore
+!*.v
+!*.ci
+!*.sh
+!README.md
