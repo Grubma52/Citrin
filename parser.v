@@ -2,23 +2,32 @@ module main
 
 enum NodeKind {
 	number
+	string_lit
+	symbol
+	boolean
 	variable
 	unary
 	binary
 	assign
+	index
+	index_assign
 	block
+	expr_block
 	puts
 }
 
 struct Node {
-	kind  NodeKind
-	op    TokenKind
-	name  string
-	num   f64
-	left  int
-	right int
-	body  []int
-	line  int
+	kind    NodeKind
+	op      TokenKind
+	name    string
+	text    string
+	num     f64
+	boolean bool
+	left    int
+	right   int
+	value   int
+	body    []int
+	line    int
 }
 
 struct Program {
@@ -73,19 +82,114 @@ fn (mut p Parser) parse_body(end TokenKind) ![]int {
 }
 
 fn (mut p Parser) parse_expression() !int {
-	if p.cur().kind == .ident && p.peek(1).kind == .assign {
-		name := p.advance()
-		p.advance()
-		value := p.parse_expression()!
-		return p.add_node(Node{
-			kind: .assign
-			name: name.text
-			left: value
-			line: name.line
+	return p.parse_assignment()
+}
+
+fn (mut p Parser) parse_assignment() !int {
+	left := p.parse_or()!
+
+	if p.cur().kind != .assign {
+		return left
+	}
+
+	op := p.advance()
+	value := p.parse_assignment()!
+	target := p.nodes[left]
+
+	match target.kind {
+		.variable {
+			return p.add_node(Node{
+				kind: .assign
+				name: target.name
+				left: value
+				line: op.line
+			})
+		}
+		.index {
+			return p.add_node(Node{
+				kind: .index_assign
+				left: target.left
+				right: target.right
+				value: value
+				line: op.line
+			})
+		}
+		else {
+			return error('invalid assignment target at line ${op.line}')
+		}
+	}
+}
+
+fn (mut p Parser) parse_or() !int {
+	mut left := p.parse_and()!
+
+	for p.cur().kind == .or_or {
+		op := p.advance()
+		right := p.parse_and()!
+		left = p.add_node(Node{
+			kind: .binary
+			op: op.kind
+			left: left
+			right: right
+			line: op.line
 		})
 	}
 
-	return p.parse_additive()
+	return left
+}
+
+fn (mut p Parser) parse_and() !int {
+	mut left := p.parse_equality()!
+
+	for p.cur().kind == .and_and {
+		op := p.advance()
+		right := p.parse_equality()!
+		left = p.add_node(Node{
+			kind: .binary
+			op: op.kind
+			left: left
+			right: right
+			line: op.line
+		})
+	}
+
+	return left
+}
+
+fn (mut p Parser) parse_equality() !int {
+	mut left := p.parse_comparison()!
+
+	for p.cur().kind == .eq_eq || p.cur().kind == .bang_eq {
+		op := p.advance()
+		right := p.parse_comparison()!
+		left = p.add_node(Node{
+			kind: .binary
+			op: op.kind
+			left: left
+			right: right
+			line: op.line
+		})
+	}
+
+	return left
+}
+
+fn (mut p Parser) parse_comparison() !int {
+	mut left := p.parse_additive()!
+
+	for p.cur().kind == .lt || p.cur().kind == .gt || p.cur().kind == .lt_eq || p.cur().kind == .gt_eq {
+		op := p.advance()
+		right := p.parse_additive()!
+		left = p.add_node(Node{
+			kind: .binary
+			op: op.kind
+			left: left
+			right: right
+			line: op.line
+		})
+	}
+
+	return left
 }
 
 fn (mut p Parser) parse_additive() !int {
@@ -125,7 +229,7 @@ fn (mut p Parser) parse_multiplicative() !int {
 }
 
 fn (mut p Parser) parse_unary() !int {
-	if p.cur().kind == .plus || p.cur().kind == .minus {
+	if p.cur().kind == .plus || p.cur().kind == .minus || p.cur().kind == .bang {
 		op := p.advance()
 		operand := p.parse_unary()!
 		return p.add_node(Node{
@@ -136,7 +240,25 @@ fn (mut p Parser) parse_unary() !int {
 		})
 	}
 
-	return p.parse_primary()
+	return p.parse_postfix()
+}
+
+fn (mut p Parser) parse_postfix() !int {
+	mut left := p.parse_primary()!
+
+	for p.cur().kind == .lbracket {
+		p.advance()
+		key := p.parse_expression()!
+		p.expect(.rbracket)!
+		left = p.add_node(Node{
+			kind: .index
+			left: left
+			right: key
+			line: p.nodes[left].line
+		})
+	}
+
+	return left
 }
 
 fn (mut p Parser) parse_primary() !int {
@@ -151,6 +273,30 @@ fn (mut p Parser) parse_primary() !int {
 				line: token.line
 			})
 		}
+		.string_lit {
+			p.advance()
+			return p.add_node(Node{
+				kind: .string_lit
+				text: token.text
+				line: token.line
+			})
+		}
+		.symbol {
+			p.advance()
+			return p.add_node(Node{
+				kind: .symbol
+				text: token.text
+				line: token.line
+			})
+		}
+		.boolean {
+			p.advance()
+			return p.add_node(Node{
+				kind: .boolean
+				boolean: token.text == 'true'
+				line: token.line
+			})
+		}
 		.ident {
 			p.advance()
 			return p.add_node(Node{
@@ -161,9 +307,16 @@ fn (mut p Parser) parse_primary() !int {
 		}
 		.lparen {
 			p.advance()
-			expression := p.parse_expression()!
+			body := p.parse_body(.rparen)!
 			p.expect(.rparen)!
-			return expression
+			if body.len == 1 {
+				return body[0]
+			}
+			return p.add_node(Node{
+				kind: .expr_block
+				body: body
+				line: token.line
+			})
 		}
 		.lbrace {
 			p.advance()
@@ -236,6 +389,15 @@ fn token_name(kind TokenKind) string {
 		.number {
 			return 'number'
 		}
+		.string_lit {
+			return 'string'
+		}
+		.symbol {
+			return 'symbol'
+		}
+		.boolean {
+			return 'boolean'
+		}
 		.ident {
 			return 'identifier'
 		}
@@ -254,6 +416,33 @@ fn token_name(kind TokenKind) string {
 		.slash {
 			return '`/`'
 		}
+		.bang {
+			return '`!`'
+		}
+		.eq_eq {
+			return '`==`'
+		}
+		.bang_eq {
+			return '`!=`'
+		}
+		.lt {
+			return '`<`'
+		}
+		.gt {
+			return '`>`'
+		}
+		.lt_eq {
+			return '`<=`'
+		}
+		.gt_eq {
+			return '`>=`'
+		}
+		.and_and {
+			return '`&&`'
+		}
+		.or_or {
+			return '`||`'
+		}
 		.lparen {
 			return '`(`'
 		}
@@ -265,6 +454,12 @@ fn token_name(kind TokenKind) string {
 		}
 		.rbrace {
 			return '`}`'
+		}
+		.lbracket {
+			return '`[`'
+		}
+		.rbracket {
+			return '`]`'
 		}
 		.assign {
 			return '`=`'

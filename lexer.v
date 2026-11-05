@@ -3,16 +3,30 @@ module main
 enum TokenKind {
 	eof
 	number
+	string_lit
+	symbol
+	boolean
 	ident
 	puts
 	plus
 	minus
 	star
 	slash
+	bang
+	eq_eq
+	bang_eq
+	lt
+	gt
+	lt_eq
+	gt_eq
+	and_and
+	or_or
 	lparen
 	rparen
 	lbrace
 	rbrace
+	lbracket
+	rbracket
 	assign
 	separator
 }
@@ -79,6 +93,14 @@ fn (mut l Lexer) tokenize() ![]Token {
 			tokens << l.read_ident()
 			continue
 		}
+		if c == `"` || c == `'` {
+			tokens << l.read_string(c)!
+			continue
+		}
+		if c == `:` {
+			tokens << l.read_symbol()!
+			continue
+		}
 
 		line := l.line
 		l.pos++
@@ -131,10 +153,94 @@ fn (mut l Lexer) tokenize() ![]Token {
 					line: line
 				}
 			}
-			`=` {
+			`[` {
 				tokens << Token{
-					kind: .assign
+					kind: .lbracket
 					line: line
+				}
+			}
+			`]` {
+				tokens << Token{
+					kind: .rbracket
+					line: line
+				}
+			}
+			`=` {
+				if l.pos < l.src.len && l.src[l.pos] == `=` {
+					l.pos++
+					tokens << Token{
+						kind: .eq_eq
+						line: line
+					}
+				} else {
+					tokens << Token{
+						kind: .assign
+						line: line
+					}
+				}
+			}
+			`!` {
+				if l.pos < l.src.len && l.src[l.pos] == `=` {
+					l.pos++
+					tokens << Token{
+						kind: .bang_eq
+						line: line
+					}
+				} else {
+					tokens << Token{
+						kind: .bang
+						line: line
+					}
+				}
+			}
+			`<` {
+				if l.pos < l.src.len && l.src[l.pos] == `=` {
+					l.pos++
+					tokens << Token{
+						kind: .lt_eq
+						line: line
+					}
+				} else {
+					tokens << Token{
+						kind: .lt
+						line: line
+					}
+				}
+			}
+			`>` {
+				if l.pos < l.src.len && l.src[l.pos] == `=` {
+					l.pos++
+					tokens << Token{
+						kind: .gt_eq
+						line: line
+					}
+				} else {
+					tokens << Token{
+						kind: .gt
+						line: line
+					}
+				}
+			}
+			`&` {
+				if l.pos < l.src.len && l.src[l.pos] == `&` {
+					l.pos++
+					tokens << Token{
+						kind: .and_and
+						line: line
+					}
+				} else {
+					return error('unexpected character `&` at line ${line}')
+				}
+			}
+			`|` {
+				if l.pos < l.src.len && l.src[l.pos] == `|` {
+					l.pos++
+					tokens << Token{
+						kind: .or_or
+						line: line
+					}
+				} else {
+					return error('unexpected character `|` at line ${line}')
 				}
 			}
 			else {
@@ -199,12 +305,87 @@ fn (mut l Lexer) read_ident() Token {
 	}
 
 	text := l.src[start..l.pos].clone()
-	kind := if text == 'puts' { TokenKind.puts } else { TokenKind.ident }
+	kind := match text {
+		'puts' { TokenKind.puts }
+		'true', 'false' { TokenKind.boolean }
+		else { TokenKind.ident }
+	}
 	return Token{
 		kind: kind
 		text: text
 		line: line
 	}
+}
+
+fn (mut l Lexer) read_symbol() !Token {
+	line := l.line
+	l.pos++
+
+	if l.pos >= l.src.len || !is_ident_start(l.src[l.pos]) {
+		return error('expected a symbol name after `:` at line ${line}')
+	}
+
+	start := l.pos
+	for l.pos < l.src.len && is_ident_char(l.src[l.pos]) {
+		l.pos++
+	}
+
+	return Token{
+		kind: .symbol
+		text: l.src[start..l.pos].clone()
+		line: line
+	}
+}
+
+fn (mut l Lexer) read_string(quote u8) !Token {
+	line := l.line
+	l.pos++
+	mut text := []u8{}
+
+	for l.pos < l.src.len {
+		c := l.src[l.pos]
+		if c == quote {
+			l.pos++
+			return Token{
+				kind: .string_lit
+				text: text.bytestr()
+				line: line
+			}
+		}
+		if c == `\n` {
+			return error('unterminated string at line ${line}')
+		}
+		if c == `\\` {
+			l.pos++
+			if l.pos >= l.src.len {
+				return error('unterminated string at line ${line}')
+			}
+			escaped := l.src[l.pos]
+			match escaped {
+				`n` {
+					text << `\n`
+				}
+				`t` {
+					text << `\t`
+				}
+				`r` {
+					text << `\r`
+				}
+				`\\`, `"`, `'` {
+					text << escaped
+				}
+				else {
+					return error('unknown escape sequence `\\${escaped.ascii_str()}` at line ${line}')
+				}
+			}
+			l.pos++
+			continue
+		}
+		text << c
+		l.pos++
+	}
+
+	return error('unterminated string at line ${line}')
 }
 
 fn is_digit(c u8) bool {

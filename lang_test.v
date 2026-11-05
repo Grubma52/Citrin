@@ -42,13 +42,80 @@ fn test_blocks_have_isolated_scope() {
 	assert eval_error('a = 1; { a }').contains('undefined variable')
 }
 
-fn test_puts_returns_its_argument() {
-	assert close(eval_ok('puts 7').num, 7.0)
+fn test_puts_returns_ok() {
+	result := eval_ok('puts 7')
+	assert result.kind == .symbol
+	assert result.text == 'ok'
 }
 
 fn test_empty_programs_and_blocks_are_null() {
-	assert eval_ok('').is_null
-	assert eval_ok('{ }').is_null
+	assert eval_ok('').kind == .null
+	assert eval_ok('{ }').kind == .null
+}
+
+fn test_strings() {
+	assert eval_ok('"Hello"').text == 'Hello'
+	assert eval_ok("'Hello'").text == 'Hello'
+	assert eval_ok('"line\\nbreak"').text == 'line\nbreak'
+	assert eval_ok("'it\\'s'").text == "it's"
+	assert eval_error('"a" + 1').contains('expects numbers')
+}
+
+fn test_symbols() {
+	result := eval_ok(':Symbol')
+	assert result.kind == .symbol
+	assert result.text == 'Symbol'
+	assert eval_ok(':Symbol') == eval_ok(':Symbol')
+}
+
+fn test_booleans() {
+	assert eval_ok('true').boolean
+	assert !eval_ok('false').boolean
+	assert !eval_ok('!true').boolean
+	assert eval_ok('!!true').boolean
+}
+
+fn test_boolean_comparisons() {
+	assert eval_ok('1 < 2').boolean
+	assert eval_ok('2 > 1').boolean
+	assert eval_ok('1 <= 1').boolean
+	assert eval_ok('1 >= 1').boolean
+	assert eval_ok('1 == 1').boolean
+	assert eval_ok('1 != 2').boolean
+	assert eval_ok('"a" < "b"').boolean
+	assert eval_ok('"a" == "a"').boolean
+	assert eval_ok(':a == :a').boolean
+	assert eval_ok('true == true').boolean
+}
+
+fn test_boolean_logic() {
+	assert eval_ok('true && true').boolean
+	assert !eval_ok('true && false').boolean
+	assert eval_ok('true || false').boolean
+	assert !eval_ok('false || false').boolean
+	assert eval_error('1 && true').contains('expects booleans')
+	assert eval_error('!1').contains('expects a boolean')
+}
+
+fn test_env_objects() {
+	assert close(eval_ok("{ num = 7; this['Hello'] = 'World'; num }").num, 7.0)
+	obj := eval_ok("{ num = 7; this['Hello'] = 'World'; this }")
+	assert obj.kind == .object
+	assert close(eval_ok("{ num = 7; this['Hello'] = 'World'; this }[:num]").num, 7.0)
+	assert eval_ok("{ num = 7; this['Hello'] = 'World'; this }['Hello']").text == 'World'
+	assert close(eval_ok('obj = { num = 7; this }; obj[:num]').num, 7.0)
+	assert close(eval_ok('this[:x] = 5; x').num, 5.0)
+}
+
+fn test_index_assignment() {
+	assert close(eval_ok("obj = { this }; obj['a'] = 3; obj['a']").num, 3.0)
+	assert close(eval_ok("obj = { this }; obj['a'] = { this }; obj['a']['b'] = 4; obj['a']['b']").num, 4.0)
+}
+
+fn test_unscoped_expression_blocks() {
+	assert close(eval_ok('(1 + 2; 3 * 4)').num, 12.0)
+	assert close(eval_ok('(a = 5; a + 1)').num, 6.0)
+	assert close(eval_ok('(a = 5; a + 1); a').num, 5.0)
 }
 
 fn test_errors() {
