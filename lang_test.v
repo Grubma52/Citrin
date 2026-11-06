@@ -124,3 +124,90 @@ fn test_errors() {
 	assert eval_error('1 +').contains('unexpected')
 	assert eval_error('{ 1').contains('expected')
 }
+
+fn test_null_literal() {
+	result := eval_ok('null')
+	assert result.kind == .symbol
+	assert result.text == 'null'
+}
+
+fn test_array_literals() {
+	assert close(eval_ok('[1, 2, 3][1]').num, 1.0)
+	assert close(eval_ok('[1, 2, 3][2]').num, 2.0)
+	assert close(eval_ok('[1, 2, 3][3]').num, 3.0)
+	assert eval_ok('[]').kind == .object
+	assert eval_ok('[1, 2, 3]').kind == .object
+	assert format_value(eval_ok('[1, 2, 3]')) == '[1, 2, 3]'
+}
+
+fn test_hash_literals() {
+	assert close(eval_ok('{ "number": 45 }["number"]').num, 45.0)
+	assert eval_ok('{ "boolean": true }["boolean"]').boolean
+	assert eval_ok('{ "nothing": null }["nothing"]') == eval_ok(':null')
+	assert close(eval_ok('h = { "a": 1 }\nh["a"]').num, 1.0)
+	assert close(eval_ok('h = {\n "a": 1,\n "b": 2\n}\nh["b"]').num, 2.0)
+	assert close(eval_ok('h = { "a": [1, 2], "b": { "c": 3 } }\nh["a"][2] + h["b"]["c"]').num, 5.0)
+}
+
+fn test_functions() {
+	assert close(eval_ok('add = def |a, b| { a + b }; add(2, 3)').num, 5.0)
+	assert close(eval_ok('double = def |x| x * 2; double(4)').num, 8.0)
+	assert eval_ok("greet = def { puts 'Hello' }; greet()").kind == .symbol
+	assert eval_error('f = def |a| a; f()').contains('expects 1 arguments')
+	assert eval_error('f = 3; f()').contains('cannot call')
+}
+
+fn test_pipe_argument_list() {
+	assert eval_ok('|a, b|').kind == .object
+	assert eval_ok('args = |a, b|; args[1] == :a').boolean
+	assert eval_ok('args = |a, b|; args[2] == :b').boolean
+}
+
+fn test_outer_scope() {
+	assert close(eval_ok('val = 4; { ..val + 1 }').num, 5.0)
+	assert close(eval_ok('val = 4; { ..val = 7 }; val').num, 7.0)
+	assert eval_error('{ ..missing }').contains('undefined variable')
+	assert close(eval_ok('x = 10; f = def |y| { ..x + y }; f(5)').num, 15.0)
+	assert close(eval_ok('x = 1; f = def { ..x = 2 }; f(); x').num, 2.0)
+}
+
+fn test_puts_multiple_and_builtin_value() {
+	assert eval_ok('puts 1, 2, 3').kind == .symbol
+	assert eval_ok('p = puts; p(1, 2)').kind == .symbol
+	assert eval_ok('p = ~puts; p(1, 2)').kind == .symbol
+	assert eval_ok("~puts 'Hello', 'World'").kind == .symbol
+	assert eval_ok('puts\$').kind == .symbol
+	assert eval_ok('puts()').kind == .symbol
+	assert eval_ok('~puts\$').kind == .symbol
+	assert eval_ok('puts').kind == .function
+}
+
+fn test_symbol_and_string_formatting() {
+	assert format_value(eval_ok(':hello')) == 'hello'
+	assert format_value(eval_ok("'hello'")) == 'hello'
+	assert format_value(eval_ok('[:a, :b]')) == '[:a, :b]'
+	assert format_value(eval_ok('{ "a": "b" }')) == '{ "a": "b" }'
+	assert format_value(eval_ok('{ "a": :b }')) == '{ "a": :b }'
+	assert format_value(eval_ok('{ a: 1 }')) == '{ a: 1 }'
+	assert format_value(eval_ok('{ "nothing": null }')) == '{ "nothing": :null }'
+	assert format_value(eval_ok('{ null: 1 }')) == '{ null: 1 }'
+}
+
+fn test_global_variables() {
+	assert close(eval_ok('~abc = 69; ~abc').num, 69.0)
+	assert close(eval_ok('~this[:abc] = 69; ~abc').num, 69.0)
+	assert close(eval_ok('~abc = 69; ~this[:abc]').num, 69.0)
+	assert close(eval_ok('abc = 1; ~abc = 2; abc').num, 1.0)
+	assert close(eval_ok('abc = 1; ~abc = 2; ~abc').num, 2.0)
+	assert eval_ok('~this[:puts]').kind == .function
+	assert eval_error('~missing').contains('undefined global variable')
+}
+
+fn test_command_calls() {
+	assert close(eval_ok('add = def |a, b| { a + b }; add 3, 4').num, 7.0)
+	assert close(eval_ok('add = def |a, b| { a + b }; add 1 + 2, 3 * 4').num, 15.0)
+	assert eval_ok('f = def { 5 }; f').kind == .function
+	assert close(eval_ok('f = def { 5 }; f\$').num, 5.0)
+	assert close(eval_ok('f = def |a| { a }; f 7').num, 7.0)
+	assert close(eval_ok('~b = 2; f = def |a| { a }; f ~b').num, 2.0)
+}

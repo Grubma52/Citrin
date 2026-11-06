@@ -6,8 +6,15 @@ enum TokenKind {
 	string_lit
 	symbol
 	boolean
+	null_lit
+	def
 	ident
-	puts
+	colon
+	comma
+	pipe
+	dotdot
+	dollar
+	tilde
 	plus
 	minus
 	star
@@ -98,7 +105,15 @@ fn (mut l Lexer) tokenize() ![]Token {
 			continue
 		}
 		if c == `:` {
-			tokens << l.read_symbol()!
+			if l.pos + 1 < l.src.len && is_ident_start(l.src[l.pos + 1]) {
+				tokens << l.read_symbol()!
+			} else {
+				tokens << Token{
+					kind: .colon
+					line: l.line
+				}
+				l.pos++
+			}
 			continue
 		}
 
@@ -240,7 +255,39 @@ fn (mut l Lexer) tokenize() ![]Token {
 						line: line
 					}
 				} else {
-					return error('unexpected character `|` at line ${line}')
+					tokens << Token{
+						kind: .pipe
+						line: line
+					}
+				}
+			}
+			`,` {
+				tokens << Token{
+					kind: .comma
+					line: line
+				}
+			}
+			`$` {
+				tokens << Token{
+					kind: .dollar
+					line: line
+				}
+			}
+			`~` {
+				tokens << Token{
+					kind: .tilde
+					line: line
+				}
+			}
+			`.` {
+				if l.pos < l.src.len && l.src[l.pos] == `.` {
+					l.pos++
+					tokens << Token{
+						kind: .dotdot
+						line: line
+					}
+				} else {
+					return error('unexpected character `.` at line ${line}')
 				}
 			}
 			else {
@@ -306,8 +353,9 @@ fn (mut l Lexer) read_ident() Token {
 
 	text := l.src[start..l.pos].clone()
 	kind := match text {
-		'puts' { TokenKind.puts }
 		'true', 'false' { TokenKind.boolean }
+		'null' { TokenKind.null_lit }
+		'def' { TokenKind.def }
 		else { TokenKind.ident }
 	}
 	return Token{
